@@ -99,6 +99,22 @@
   .linkbtn{background:none;border:none;color:var(--accent);font-size:13px;padding:4px 0;text-decoration:underline}
   .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#111827;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;z-index:60;max-width:90vw;text-align:center}
   .toast.hidden{display:none}
+  /* 社長用一覧 */
+  .bday{margin:22px 2px 8px;font-size:15px;font-weight:700;color:var(--ink);display:flex;align-items:center;gap:8px}
+  .bday .tag{font-size:12px;background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px}
+  .bday .tag.tmr{background:#2563eb}
+  .bitem{display:flex;gap:12px;background:#fff;border-radius:14px;padding:12px 14px;margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.05);border-left:5px solid var(--accent)}
+  .bitem.now{border-left-color:#dc2626;background:#fff7f7}
+  .bitem .bt{flex-shrink:0;width:64px;font-size:20px;font-weight:700;line-height:1.2}
+  .bitem .bt small{display:block;font-size:11px;color:var(--sub);font-weight:400}
+  .bitem .bb{flex:1;min-width:0}
+  .bitem .bc{font-size:17px;font-weight:700;word-break:break-word}
+  .bitem .bp{font-size:14px;color:var(--sub);margin-top:3px;word-break:break-word}
+  .bitem .bm{font-size:13px;color:var(--sub);margin-top:3px;white-space:pre-wrap;word-break:break-word}
+  .bitem a.bj{display:inline-block;margin-top:6px;background:#2563eb;color:#fff;text-decoration:none;font-size:14px;font-weight:700;border-radius:8px;padding:6px 12px}
+  .badge.now{background:#dc2626;color:#fff}
+  .bsum{background:#fff;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.7;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .bsum b{font-size:18px}
 </style>
 </head>
 <body>
@@ -138,6 +154,10 @@ const CHANGED_DAYS = 3;   // 「変更あり」を表示する日数
 const params = new URLSearchParams(location.search);
 const GID = params.get('g');
 const ADMIN = params.get('admin');
+const BOSS = params.get('boss') === '1';
+// 社長用一覧が読む管理データ（管理ページと同じもの）
+const BOSS_ADMIN_ID = '4CKMtw7EDe2XuZkRkkeEvWPHxCYE';
+const MEETING_MINUTES = 60;   // 開始からこの分数が過ぎた予定は社長用一覧から消える
 const BASE = location.origin + '/mtg-schedule/';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -244,7 +264,7 @@ function renderEmailLogin(message = ''){
     button.disabled = true; button.textContent = '送信中…';
     try {
       await sendSignInLinkToEmail(auth, email, {
-        url: BASE + '?' + new URLSearchParams(GID ? {g:GID} : ADMIN ? {admin:ADMIN} : {}).toString(),
+        url: BASE + '?' + new URLSearchParams(GID ? {g:GID} : ADMIN ? {admin:ADMIN} : BOSS ? {boss:'1'} : {}).toString(),
         handleCodeInApp: true
       });
       try { localStorage.setItem(EMAIL_KEY, email); } catch (_) {}
@@ -279,6 +299,7 @@ function launchApp(){
   started = true;
   if(GID) initGroup(GID);
   else if(ADMIN) initAdmin(ADMIN);
+  else if(BOSS) initBoss();
   else location.replace(BASE + '?admin=4CKMtw7EDe2XuZkRkkeEvWPHxCYE');
 }
 async function initEmailAuth(){
@@ -733,6 +754,84 @@ function openMembers(){
     }catch(e){ showError(e); }
   };
 }
+/* =========================================================
+   社長用一覧（閲覧専用・全グループの今後の予定）
+   ========================================================= */
+let BG = {};            // gid -> group data
+const bossSubs = {};    // gid -> unsubscribe
+let bossErr = false;
+function meetStart(m){
+  const [y, mo, d] = m.date.split('-').map(Number);
+  if(!m.time) return new Date(y, mo-1, d, 0, 0);
+  const [h, mi] = m.time.split(':').map(Number);
+  return new Date(y, mo-1, d, h, mi);
+}
+function meetEnd(m){
+  if(!m.time){ const s = meetStart(m); return new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1); }
+  return new Date(meetStart(m).getTime() + MEETING_MINUTES * 60000);
+}
+function initBoss(){
+  document.title = 'コンサル日程｜一覧';
+  $app.innerHTML = '<div class="loading">読み込み中…</div>';
+  onSnapshot(doc(db, ADMINS, BOSS_ADMIN_ID), snap => {
+    const list = snap.exists() ? (snap.data().groups || []) : [];
+    const ids = new Set(list.map(g => g.gid));
+    Object.keys(bossSubs).forEach(gid => { if(!ids.has(gid)){ bossSubs[gid](); delete bossSubs[gid]; delete BG[gid]; } });
+    list.forEach(({ gid }) => {
+      if(bossSubs[gid]) return;
+      bossSubs[gid] = onSnapshot(doc(db, GROUPS, gid), s => {
+        if(s.exists()) BG[gid] = s.data(); else delete BG[gid];
+        renderBoss();
+      }, err => { console.error(err); });
+    });
+    renderBoss();
+  }, err => {
+    console.error(err); bossErr = true;
+    $app.innerHTML = `<div class="empty">表示する権限がありません。<br>担当者に連絡してください。<br><span style="font-size:12px">ログイン中：${esc(auth.currentUser?.email || '')}</span></div>`;
+  });
+  setInterval(() => { if(!bossErr) renderBoss(); }, 60000);  // 1分ごとに終わった予定を消す
+}
+function renderBoss(){
+  if(bossErr) return;
+  const now = new Date();
+  const items = [];
+  Object.values(BG).forEach(g => (g.meetings || []).forEach(m => {
+    if(!m.date) return;
+    if(meetEnd(m) <= now) return;
+    items.push({ ...m, client: g.name, ongoing: m.time && meetStart(m) <= now });
+  }));
+  items.sort(cmpMeet);
+  const t = todayStr();
+  const tm = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrow = `${tm.getFullYear()}-${String(tm.getMonth()+1).padStart(2,'0')}-${String(tm.getDate()).padStart(2,'0')}`;
+  const wk = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+  const weekCount = items.filter(m => meetStart(m) < wk).length;
+  const todayCount = items.filter(m => m.date === t).length;
+
+  let html = '', lastDate = '';
+  items.forEach(m => {
+    if(m.date !== lastDate){
+      lastDate = m.date;
+      const tag = m.date === t ? '<span class="tag">今日</span>' : m.date === tomorrow ? '<span class="tag tmr">明日</span>' : '';
+      html += `<div class="bday">${tag}${esc(fmtDate(m.date))}</div>`;
+    }
+    const where = m.place ? `📍 ${esc(m.place)}` : (isUrl(m.url) ? '💻 オンライン' : '');
+    html += `<div class="bitem ${m.ongoing ? 'now' : ''}">
+      <div class="bt">${m.time ? esc(m.time) : '<span style="font-size:13px">時間未定</span>'}${m.ongoing ? '<small><span class="badge now" style="margin:2px 0 0">進行中</span></small>' : ''}</div>
+      <div class="bb">
+        <div class="bc">${esc(m.client)}</div>
+        ${where ? `<div class="bp">${where}</div>` : ''}
+        ${m.memo ? `<div class="bm">${esc(m.memo)}</div>` : ''}
+        ${isUrl(m.url) ? `<a class="bj" href="${esc(m.url.trim())}" target="_blank" rel="noopener">▶ ${meetService(m.url) ? esc(meetService(m.url)) + 'の' : ''}会議に入る</a>` : ''}
+      </div></div>`;
+  });
+  $app.innerHTML = `
+    <header class="top"><div><div class="kicker">${esc(fmtDate(t))} ${now.getHours()}:${String(now.getMinutes()).padStart(2,'0')} 現在</div><h1>コンサル日程</h1></div></header>
+    <div class="bsum">今日 <b>${todayCount}</b> 件 ／ 7日以内 <b>${weekCount}</b> 件 ／ 全 <b>${items.length}</b> 件</div>
+    ${items.length ? html : `<div class="empty" style="margin-top:14px">今後の予定はありません。</div>`}
+    <div class="meta" style="margin-top:18px;text-align:center">予定は自動で最新になります。終わった予定は自動で消えます。</div>`;
+}
+
 initEmailAuth().catch(e => renderEmailLogin(authErrorText(e)));
 </script>
 </body>
