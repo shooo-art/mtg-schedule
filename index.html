@@ -382,12 +382,17 @@ function renderAdmin(){
       <div class="urlbox">${esc(adminUrl(ADMIN))}</div>
       <button class="btn small ghost" id="copyAdmin">URLをコピー</button></div>` : ''}
     <button class="btn primary block" id="newGroup">＋ グループを作成</button>
+    <div class="btns" style="display:flex;gap:8px;margin-top:8px">
+      <a class="btn ghost" style="flex:1;text-align:center;text-decoration:none" href="${esc(BASE + '?boss=1')}" target="_blank" rel="noopener">👔 社長用一覧を見る</a>
+      <button class="btn ghost" style="flex:1" id="copyBoss">社長用URLをコピー</button>
+    </div>
     <div class="section-title">グループ（${rows.length}）・次回の打ち合わせが近い順</div>
     ${rows.length ? list : `<div class="empty">まだグループがありません。<br>「＋ グループを作成」から始めましょう。</div>`}
     <div class="footer-links"><button class="linkbtn" id="copyAdmin2">この管理ページのURLをコピー</button></div>`;
 
   document.getElementById('reload').onclick = async () => { toast('更新中…'); try{ const s = await getDoc(doc(db,ADMINS,ADMIN)); A = s.data(); await loadAdminGroups(); renderAdmin(); toast('最新の状態です'); }catch(e){ showError(e); } };
   document.getElementById('newGroup').onclick = openNewGroup;
+  document.getElementById('copyBoss').onclick = () => copyText(`${BASE}?boss=1&openExternalBrowser=1`);
   const ca = document.getElementById('copyAdmin'); if(ca) ca.onclick = () => copyText(adminUrl(ADMIN));
   document.getElementById('copyAdmin2').onclick = () => copyText(adminUrl(ADMIN));
 }
