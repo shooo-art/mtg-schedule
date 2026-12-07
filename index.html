@@ -516,6 +516,7 @@ async function mutate(fn){
     const log = doc(db,'audit_secure_v2',crypto.randomUUID());
     const after = {name:d.name,members:d.members,meetings:d.meetings,lastChange:d.lastChange,updatedAt:d.updatedAt};
     d.auditId=log.id;
+    if(result && typeof result === 'object' && isConsultGroup(d)) result.consultGroup = structuredClone(d);
     tx.set(ref,d);
     tx.set(log,{groupId:GID,adminId:d.adminId,actorUid:auth.currentUser.uid,actorEmail:auth.currentUser.email,at:serverTimestamp(),action:'グループ更新',before,after});
   });
@@ -554,6 +555,29 @@ function meetingCard(m, isPast){
   </div>`;
 }
 
+// コンサルグループ限定：LINE共有用の全予定一覧（読み取りのみ）
+function isConsultGroup(g){
+  return String(g?.name || '').normalize('NFKC').replace(/[\s\uFE0F]/g, '') === '📍今後のコンサルスケジュール(最新版)';
+}
+function consultShareText(g, gid, now = new Date()){
+  const meetings = [...(g.meetings || [])].filter(m => m.date && meetEnd(m) > now).sort(cmpMeet);
+  const blocks = meetings.map((m, i) => {
+    const number = i < 20 ? String.fromCodePoint(0x2460 + i) : `${i + 1}.`;
+    const time = m.time ? (() => { const [h, min] = m.time.split(':').map(Number); return `${h}時${min ? min + '分' : ''}～`; })() : '時間未定';
+    return [`${number} ${fmtDate(m.date)}${time}`, m.place, m.memo, m.url && !String(m.memo || '').includes(m.url) ? m.url : ''].filter(x => String(x || '').trim()).join('\n');
+  });
+  return ['📌今後のコンサルスケジュール(最新版)', ...(blocks.length ? blocks : ['現在、予定されているコンサルはありません。']), '━━━━━━━━━━━━\n\n最新のスケジュールはこちら\n\n' + groupUrl(gid)].join('\n\n');
+}
+function openConsultShare(saved = false, group = G){
+  if(!isConsultGroup(group)) return;
+  const text = consultShareText(group, GID);
+  openModal(`<h2>${saved ? '保存しました ✅' : 'LINE投稿プレビュー'}</h2>
+    <div class="notice">送信前に内容と送信先を確認してください。LINEには自動送信されません。</div>
+    <div class="preview">${esc(text)}</div>
+    ${shareButtons(text, 'LINEで共有する', '閉じる')}`);
+  document.getElementById('cp').onclick = () => copyText(text);
+  document.getElementById('cl').onclick = closeModal;
+}
 function renderGroup(){
   const t = todayStr();
   const all = [...(G.meetings || [])].sort(cmpMeet);
@@ -567,11 +591,16 @@ function renderGroup(){
     <div class="hint">名前が書いてある人は<b>参加</b>扱いです。来られない時は、<b>自分の名前をタップして×</b>にしてください。日時の変更も誰でもできます。</div>
     <div class="notice">⚠️ <b>日時を変更しても、参加者の皆さんに通知は届きません。</b><br>このページで日時・場所・参加用URLを変えたときは、<b>必ずグループLINEで一言お知らせください。</b></div>
     <button class="btn primary block" id="add">＋ 予定を追加</button>
+    ${isConsultGroup(G) ? `<div style="display:flex;gap:8px;margin-top:8px"><button class="btn line" style="flex:1" id="consultCopy">📋 LINE用コピー</button><button class="btn ghost" style="flex:1" id="consultPreview">プレビュー</button></div>` : ''}
     <div class="section-title">今後の予定（${upcoming.length}）</div>
     ${upcoming.length ? upcoming.map(m => meetingCard(m, false)).join('') : `<div class="empty">今後の予定はまだありません。</div>`}
     ${past.length ? `<details class="past"><summary>過去の予定（直近${past.length}件）</summary>${past.map(m => meetingCard(m, true)).join('')}</details>` : ''}
     <div class="footer-links"><button class="btn ghost block" id="members">⚙️ グループ名・メンバー名簿を編集</button></div>`;
   document.getElementById('me').onclick = askMe;
+  if(isConsultGroup(G)){
+    document.getElementById('consultCopy').onclick = () => copyText(consultShareText(G, GID));
+    document.getElementById('consultPreview').onclick = () => openConsultShare();
+  }
   document.getElementById('add').onclick = async () => { if(await ensureMe()) openMeetingEditor(null); };
   document.getElementById('members').onclick = async () => { if(await ensureMe()) openMembers(); };
 }
@@ -717,6 +746,10 @@ function confirmUrlOnce(u){
 
 function offerNotify(res){
   if(!res) return;
+  if(isConsultGroup(G)){
+    openConsultShare(true, res.consultGroup || G);
+    return;
+  }
   if(res.kind === 'edit'){ toast('保存しました'); return; }
   const lines = [`【${G.name}】打ち合わせのお知らせ`];
   if(res.kind === 'add'){
